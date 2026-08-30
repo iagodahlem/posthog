@@ -71,8 +71,12 @@ describe('recentItemsModel', () => {
 
         hasCurrentTeamId = true
 
+        // A genuinely different team, not a repeat of the bootstrap default recentItemsModel already
+        // saw at mount, since a repeat would not be a change and would not (correctly) trigger a reload.
+        const newTeam = { ...MOCK_DEFAULT_TEAM, id: MOCK_DEFAULT_TEAM.id + 1 }
+
         await expectLogic(logic, () => {
-            teamLogic.actions.loadCurrentTeamSuccess(MOCK_DEFAULT_TEAM)
+            teamLogic.actions.loadCurrentTeamSuccess(newTeam)
         })
             .toDispatchActions(['loadRecentsSuccess', 'loadSceneLogViewsSuccess'])
             .toMatchValues({
@@ -107,11 +111,49 @@ describe('recentItemsModel', () => {
 
         // Switching projects must wipe the old list synchronously, before the fresh load resolves,
         // so its relative hrefs can't be clicked into the new project and 404.
-        teamLogic.actions.loadCurrentTeamSuccess(MOCK_DEFAULT_TEAM)
+        const otherTeam = { ...MOCK_DEFAULT_TEAM, id: MOCK_DEFAULT_TEAM.id + 1 }
+        teamLogic.actions.loadCurrentTeamSuccess(otherTeam)
         expect(logic.values.recents).toEqual([])
         expect(logic.values.sceneLogViewsByRef).toEqual({})
         expect(logic.values.recentsHasLoaded).toBe(false)
         expect(logic.values.sceneLogViewsHasLoaded).toBe(false)
+    })
+
+    it('does not reload or clear state when loadCurrentTeamSuccess repeats for the same team', async () => {
+        // useInstallationComplete polls loadCurrentTeam every 2s while onboarding verification is
+        // pending, dispatching loadCurrentTeamSuccess for the same team over and over. That must not
+        // re-trigger the recents/scene-view fetches or wipe already-loaded state.
+        jest.spyOn(ApiConfig, 'hasCurrentTeamId').mockReturnValue(true)
+        const listRecents = jest.spyOn(api.fileSystem, 'list').mockResolvedValue({
+            count: 1,
+            results: [recentItem],
+            users: [],
+        })
+        const listSceneLogViews = jest
+            .spyOn(api.fileSystemLogView, 'list')
+            .mockResolvedValue([{ ref: 'DataManagementScene', type: 'scene', viewed_at: '2026-04-22T00:00:00Z' }])
+
+        logic = recentItemsModel()
+        logic.mount()
+
+        await expectLogic(logic)
+            .toDispatchActions(['loadRecentsSuccess', 'loadSceneLogViewsSuccess'])
+            .toMatchValues({
+                recents: [recentItem],
+                recentsHasLoaded: true,
+                sceneLogViewsHasLoaded: true,
+            })
+
+        listRecents.mockClear()
+        listSceneLogViews.mockClear()
+
+        teamLogic.actions.loadCurrentTeamSuccess(MOCK_DEFAULT_TEAM)
+
+        expect(listRecents).not.toHaveBeenCalled()
+        expect(listSceneLogViews).not.toHaveBeenCalled()
+        expect(logic.values.recents).toEqual([recentItem])
+        expect(logic.values.recentsHasLoaded).toBe(true)
+        expect(logic.values.sceneLogViewsHasLoaded).toBe(true)
     })
 
     it('degrades to empty fallbacks when the loaders hit a fetch failure', async () => {
